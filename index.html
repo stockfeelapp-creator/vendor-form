@@ -342,7 +342,7 @@ function slotItems(k){
 // 只更新清單、不重畫上傳按鈕：處理大照片時若使用者已打開下一個檔案選擇視窗，選好的檔案不會遺失
 function refreshSlots(){$$('ul[data-list]').forEach(u=>{u.innerHTML=slotItems(u.dataset.list)})}
 function slot(k,label,req,help){
-  return `<div class="fld w slot"><span>${esc(label)}${req?'<b>*</b>':''}</span><small>${esc(help||'')}</small><ul data-list="${k}">${slotItems(k)}</ul><label class="btn sm" style="justify-self:start">選擇檔案<input type="file" class="hide" data-up="${k}" multiple accept=".pdf,image/*"></label></div>`;
+  return `<div class="fld w slot"><span>${esc(label)}${req?'<b>*</b>':''}</span><small>${esc(help||'')}</small><ul data-list="${k}">${slotItems(k)}</ul><label class="btn sm" style="justify-self:start">選擇檔案<input type="file" class="hide" data-up="${k}"${k.startsWith('stamp')?'':' multiple'} accept=".pdf,image/*"></label></div>`;
 }
 
 /* ---------- 讀取輸入 ---------- */
@@ -511,8 +511,9 @@ async function prepUpload(k,file){
 }
 async function addUploads(k,fl){
   if(!fl.length)return;V.files[k]=V.files[k]||[];const bad=[];let n=0,sh=0;msg('處理檔案中…');
-  for(const file of fl){try{const f=await prepUpload(k,file);f.lid=Date.now().toString(36)+Math.random().toString(36).slice(2,8);await IDB.put(f.lid,f.file);V.files[k].push(f);n++;if(f.shrunk)sh++}catch(e){bad.push(e.message)}}
-  if(k.startsWith('stamp'))V.files[k]=V.files[k].slice(-1);
+  const one=k.startsWith('stamp');
+  if(one&&fl.length>1){bad.push(`這一欄只能放 1 個檔案，已採用第一個「${fl[0].name}」，其餘 ${fl.length-1} 個未加入。`);fl=[fl[0]]}
+  for(const file of fl){try{const f=await prepUpload(k,file);f.lid=Date.now().toString(36)+Math.random().toString(36).slice(2,8);await IDB.put(f.lid,f.file);if(one)V.files[k]=[f];else V.files[k].push(f);n++;if(f.shrunk)sh++}catch(e){bad.push(e.message)}}
   refreshSlots();render();save();
   if(bad.length)msg(bad.join('\n'),'bad');else msg(`已加入 ${n} 個檔案`+(sh?`（${sh} 張大照片已自動縮小，文字仍清楚）`:'')+'。','ok');
 }
@@ -530,7 +531,7 @@ function unpackData(text){
   const v={...blankV(),...j.v,files:{}};
   const own=Object.prototype.hasOwnProperty;
   for(const k of['biz','bank','idcard','signed','stampInv','stampSeal']){if(!own.call(j.v.files||{},k))continue;const l=j.v.files[k];
-    v.files[k]=(Array.isArray(l)?l:[]).filter(f=>f&&typeof f.data==='string'&&f.data).slice(0,20).map(f=>({name:String(f.name||'file').slice(0,150),type:String(f.type||'').slice(0,60),size:+f.size||0,file:new File([unb64(f.data)],String(f.name||'file').slice(0,150),{type:String(f.type||'').slice(0,60)})}))}
+    v.files[k]=(Array.isArray(l)?l:[]).filter(f=>f&&typeof f.data==='string'&&f.data).slice(0,k.startsWith('stamp')?1:20).map(f=>({name:String(f.name||'file').slice(0,150),type:String(f.type||'').slice(0,60),size:+f.size||0,file:new File([unb64(f.data)],String(f.name||'file').slice(0,150),{type:String(f.type||'').slice(0,60)})}))}
   // 內部欄位只能由總表產生，外來資料檔一律不採用
   for(const k of['createdAt','updatedAt','log','source','approved','drive','waive','skip','conv','note'])delete v[k];
   return normV(cleanV(v));
