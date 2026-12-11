@@ -2,6 +2,10 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data: blob:; connect-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>供應商基本資料表</title>
 <meta name="claude:search" content="股感媒體、房感不動產、安錢感三品牌共用的供應商基本資料表線上填寫頁。供應商選擇品牌與公司或個人身分後填寫資料、上傳商工登記查詢頁、存摺與身分證影本，並下載含附件的完整 PDF 列印用印後寄回。">
@@ -170,6 +174,7 @@ legend{font-size:14px;font-weight:500;margin-bottom:6px;padding:0}
 .bar .msg{font-size:14px;color:var(--mut);margin-right:auto;flex:1 1 260px}
 .bar .msg.ok{color:var(--ok)}.bar .msg.bad{color:var(--bad)}
 @media(max-width:700px){.bar .msg{flex-basis:100%;font-size:13px}.bar .btn.sm{flex:1 1 30%}.wrap,#v-list{padding-bottom:210px}}
+@media(max-width:260px),(max-height:360px){.bar{position:static}.wrap,#v-list{padding-bottom:24px}}
 @media(max-height:500px) and (orientation:landscape){.bar{padding:6px max(3vw,12px);gap:6px}.bar .msg{flex-basis:100%;font-size:12px;line-height:1.3}.bar .btn{min-height:34px;padding-block:4px;font-size:13px}}
 </style>
 <div class="bar" id="bar">
@@ -279,6 +284,20 @@ const FILE_LABEL=Object.fromEntries([...FILES.company,...FILES.person,...STAMPS]
 const DATA_NAME='vendor-data.json', FORMAT='vendor-sheet/2';
 const blankV=()=>({brand:'stockfeel',kind:'company',action:'新增',agree:false,payMethod:'匯款',currency:'NTD',sameInv:false,stampMode:'image',files:{}});
 
+/* ---------- 輸入清理：長度上限、全形轉半形、壞值修正 ---------- */
+const ML={name:100,taxId:20,shortName:60,country:40,regAddr:200,invAddr:200,phone:40,owner:80,website:200,contact:80,contactPhone:60,email:100,accName:100,bankZh:80,bankEn:100,accNo:40,bankCode:40,swift:40,vendorNo:40,buyer:40,note:2000,serviceType:100,otherCategory:100,termOther:200,payOther:100,currencyOther:40,termDays:6};
+const ZW=/[\u200b-\u200d\u2060\ufeff]/g;
+const BRK=['stockfeel','housefeel','cashfeel'];
+// 只轉「編號類」欄位（統編、帳號、電話、信箱…）；名稱與地址保持原樣，避免改到登記上的全形括號
+function normField(k,val){const s=String(val??'').normalize('NFKC').replace(ZW,'');
+  if(['taxId','accNo','bankCode','swift','email','website'].includes(k))return s.replace(/\s+/g,'');
+  if(k==='phone'||k==='contactPhone')return s.replace(/\s+/g,' ').trim();
+  return val}
+function normV(v){for(const k of['taxId','accNo','bankCode','swift','email','website','phone','contactPhone'])if(typeof v[k]==='string')v[k]=normField(k,v[k]);return v}
+function cleanV(v){if(!FILES[v.kind])v.kind='company';if(!['image','scan'].includes(v.stampMode))v.stampMode='image';if(!['新增','修改'].includes(v.action))v.action='新增';
+  if(!BRK.includes(v.brand))v.brand='stockfeel';
+  for(const k of Object.keys(v))if(typeof v[k]==='string'){const m=ML[k]||2000;if(v[k].length>m)v[k]=v[k].slice(0,m)}return v}
+const isBlank=x=>!String(x??'').replace(ZW,'').trim();
 let V=blankV(), editId=null;
 let db=null, assets=null, dl=null, usr=null, canWrite=false, canEdit=false;
 let mcp=null, fileArgs=false, DRV={rootId:'',rootUrl:'',auto:false};
@@ -286,7 +305,7 @@ let ROWS=[];
 
 /* ---------- 表單建構 ---------- */
 function fld(k,label,o={}){
-  return `<label class="fld${o.w?' w':''}"><span>${esc(label)}${o.req?'<b>*</b>':''}</span><input name="${k}" type="${o.t||'text'}" value="${esc(V[k]??'')}" placeholder="${esc(o.ph||'')}"${o.req?' required aria-required="true"':''}>${o.same?`<span class="chk" style="font-weight:400"><input type="checkbox" id="sameInv"${V.sameInv?' checked':''}> 同註冊地址</span>`:''}</label>`;
+  return `<label class="fld${o.w?' w':''}"><span>${esc(label)}${o.req?'<b>*</b>':''}</span><input name="${k}" type="${o.t||'text'}" maxlength="${ML[k]||200}" value="${esc(V[k]??'')}" placeholder="${esc(o.ph||'')}"${o.req?' required aria-required="true"':''}>${o.same?`<span class="chk" style="font-weight:400"><input type="checkbox" id="sameInv"${V.sameInv?' checked':''}> 同註冊地址</span>`:''}</label>`;
 }
 function radios(name,list,cur){return list.map(([v,t])=>`<label class="opt"><input type="radio" name="${name}" value="${esc(v)}"${String(cur)===String(v)?' checked':''}>${esc(t)}</label>`).join('')}
 function build(){
@@ -297,8 +316,8 @@ function build(){
   $$('#act button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===V.action));
   $('#kindHint').textContent=(isP?'個人供應商：統一編號欄改填身分證字號；無資料的欄位可填「無」。':'請依經濟部商工登記資料填寫公司名稱、統一編號與註冊地址。')+'標 * 為必填。';
   $('#basic').innerHTML=BASIC.map(([k,a,b,o])=>fld(k,isP?b:a,o)).join('');
-  $('#pay').innerHTML=radios('payMethod',[['匯款','匯款'],['其他','其他']],V.payMethod)+`<label class="fld${V.payMethod==='其他'?'':' hide'}" style="flex:1 1 200px"><input name="payOther" value="${esc(V.payOther||'')}" placeholder="請說明" aria-label="其他付款方式"></label>`;
-  $('#cur').innerHTML=radios('currency',CUR.map(c=>[c,c]),V.currency)+`<label class="fld${V.currency==='Others'?'':' hide'}" style="flex:1 1 160px"><input name="currencyOther" value="${esc(V.currencyOther||'')}" placeholder="幣別" aria-label="其他幣別"></label>`;
+  $('#pay').innerHTML=radios('payMethod',[['匯款','匯款'],['其他','其他']],V.payMethod)+`<label class="fld${V.payMethod==='其他'?'':' hide'}" style="flex:1 1 200px"><input name="payOther" maxlength="100" value="${esc(V.payOther||'')}" placeholder="請說明" aria-label="其他付款方式"></label>`;
+  $('#cur').innerHTML=radios('currency',CUR.map(c=>[c,c]),V.currency)+`<label class="fld${V.currency==='Others'?'':' hide'}" style="flex:1 1 160px"><input name="currencyOther" maxlength="40" value="${esc(V.currencyOther||'')}" placeholder="幣別" aria-label="其他幣別"></label>`;
   $('#bank').innerHTML=BANK.map(([k,l])=>fld(k,l)).join('');
   if(ADMIN){
     $('#buyer').innerHTML=fld('vendorNo','供應商編號')+fld('buyer','採購人員')+fld('note','備註／待確認事項（內部用，不會印在表單上）',{w:1})+'<div class="rv" id="review"></div>';
@@ -346,6 +365,7 @@ form.addEventListener('input',e=>{
 });
 form.addEventListener('change',e=>{
   const t=e.target;
+  if(t.name&&t.type!=='radio'&&t.type!=='checkbox'&&['taxId','accNo','bankCode','swift','email','website','phone','contactPhone'].includes(t.name)){const n=normField(t.name,t.value);if(n!==t.value)t.value=n;V[t.name]=n;render();saveSoon()}
   if(t.id==='sameInv'){V.sameInv=t.checked;if(t.checked)V.invAddr=V.regAddr||'';build();save()}
   else if(t.id==='agree'){V.agree=t.checked;render();save()}
   else if(t.id==='apv'){V.approved=t.checked;render();save()}
@@ -399,7 +419,7 @@ function withUrls(v){
   for(const[k,l]of Object.entries(v.files||{}))c.files[k]=l.map(f=>{let url=f.id?'/_blob/'+f.id:'';if(f.file){if(!blobUrls.has(f.file))blobUrls.set(f.file,URL.createObjectURL(f.file));url=blobUrls.get(f.file)}return{...f,file:undefined,url}});
   return c;
 }
-const reqMiss=v=>BASIC.filter(([k,,,o])=>o.req&&!String(v[k]||'').trim()).map(([k,a,b])=>v.kind==='person'?b:a);
+const reqMiss=v=>BASIC.filter(([k,,,o])=>o.req&&isBlank(v[k])).map(([k,a,b])=>v.kind==='person'?b:a);
 function missing(v){
   const m=reqMiss(v);
   for(const[k,l,r]of FILES[v.kind]||FILES.company)if(r&&!(v.files?.[k]||[]).length)m.push(l);
@@ -440,7 +460,7 @@ $('#cfold')?.addEventListener('change',e=>{const id=e.target.dataset.cf;if(!id)r
 function pdfKeys(v){return(smode(v)==='scan'?['signed']:[]).concat((FILES[v.kind]||FILES.company).map(f=>f[0]))}
 function fit(){const s=paper.firstElementChild;if(!s||!paper.clientWidth)return;const k=paper.clientWidth/794;s.style.transform=`scale(${k})`;paper.style.height=(s.offsetHeight*k)+'px'}
 const ro=new ResizeObserver(fit);ro.observe(paper);
-function markReq(){const m=[],w=V.waive||[];for(const[k,a,b,o]of BASIC)if(o.req&&!w.includes(V.kind==='person'?b:a)){const i=$(`[name=${k}]`);if(i&&!i.value.trim()){i.classList.add('err');m.push(i)}}if(m[0])m[0].focus();return m.length}
+function markReq(){const m=[],w=V.waive||[];for(const[k,a,b,o]of BASIC)if(o.req&&!w.includes(V.kind==='person'?b:a)){const i=$(`[name=${k}]`);if(i&&isBlank(i.value)){i.classList.add('err');m.push(i)}}if(m[0])m[0].focus();return m.length}
 
 /* ---------- 暫存（只存在這台電腦的瀏覽器） ---------- */
 const DKEY=ADMIN?'vendorAdminDraft':'vendorDraft';
@@ -473,9 +493,15 @@ const lids=()=>{const k=new Set();for(const l of Object.values(V.files||{}))for(
 async function decodeImg(blob){const u=URL.createObjectURL(blob);try{const im=new Image();im.src=u;await im.decode();return im}finally{setTimeout(()=>URL.revokeObjectURL(u),1000)}}
 async function toJpegBlob(im,max){const k=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight));const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(new Error('圖片轉換失敗')),'image/jpeg',.85))}
+const MAXF=30*1048576, MAXT=90*1048576;
+async function isEncPdf(file){const n=file.size,d=u=>new TextDecoder('latin1').decode(u);
+  return /\/Encrypt\b/.test(d(new Uint8Array(await file.slice(0,4096).arrayBuffer())))||/\/Encrypt\b/.test(d(new Uint8Array(await file.slice(Math.max(0,n-65536),n).arrayBuffer())))}
 async function prepUpload(k,file){
+  if(file.size>MAXF)throw new Error(file.name+`：檔案太大（${(file.size/1048576).toFixed(0)}MB，單檔上限 30MB）。請壓縮，或改傳較小的檔案。`);
+  const tot=Object.values(V.files||{}).flat().reduce((a,f)=>a+(f.size||0),0);
+  if(tot+file.size>MAXT)throw new Error(file.name+'：附件總量已超過 90MB，請先移除不需要的檔案，或壓縮後再上傳。');
   const head=new Uint8Array(await file.slice(0,16).arrayBuffer()),t=sniff(head),stamp=k.startsWith('stamp');
-  if(t==='pdf')return{name:file.name,type:'application/pdf',size:file.size,file};
+  if(t==='pdf'){if(await isEncPdf(file))throw new Error(file.name+'：這份 PDF 有加密或密碼保護，無法合併。請先用瀏覽器開啟（輸入密碼後），再按「列印 → 另存為 PDF」存成新檔案後上傳。');return{name:file.name,type:'application/pdf',size:file.size,file}}
   if(head[0]===0x50&&head[1]===0x4B||/\.(docx?|xlsx?|pptx?|odt|pages)$/i.test(file.name))throw new Error(file.name+'：Word／Office 檔無法放進 PDF，請先「另存為 PDF」再上傳。');
   if(t==='png'&&stamp)return{name:file.name,type:'image/png',size:file.size,file};
   let im;try{im=await decodeImg(file)}catch(e){
@@ -500,10 +526,14 @@ async function packData(v){
 }
 function unpackData(text){
   const j=JSON.parse(text);if(!j||!/^vendor-sheet\/[12]$/.test(j.format)||!j.v)throw new Error('這不是供應商資料表的資料檔。');
+  if(j.v.brand!==undefined&&!BRK.includes(j.v.brand))throw new Error('資料檔裡的公司別（品牌）不明，無法匯入。');
   const v={...blankV(),...j.v,files:{}};
-  for(const[k,l]of Object.entries(j.v.files||{}))v.files[k]=(l||[]).filter(f=>f.data||f.id).map(f=>f.data?{name:f.name,type:f.type,size:f.size,file:new File([unb64(f.data)],f.name,{type:f.type||''})}:{...f});
-  delete v.createdAt;delete v.updatedAt;delete v.log;delete v.source;
-  return v;
+  const own=Object.prototype.hasOwnProperty;
+  for(const k of['biz','bank','idcard','signed','stampInv','stampSeal']){if(!own.call(j.v.files||{},k))continue;const l=j.v.files[k];
+    v.files[k]=(Array.isArray(l)?l:[]).filter(f=>f&&typeof f.data==='string'&&f.data).slice(0,20).map(f=>({name:String(f.name||'file').slice(0,150),type:String(f.type||'').slice(0,60),size:+f.size||0,file:new File([unb64(f.data)],String(f.name||'file').slice(0,150),{type:String(f.type||'').slice(0,60)})}))}
+  // 內部欄位只能由總表產生，外來資料檔一律不採用
+  for(const k of['createdAt','updatedAt','log','source','approved','drive','waive','skip','conv','note'])delete v[k];
+  return normV(cleanV(v));
 }
 
 /* ---------- PDF ---------- */
@@ -615,7 +645,7 @@ async function buildPdf(v,blank,formOnly){PDF_SKIPPED=0;PDF_CLOUD=0;PDF_NOTES=[]
     if(u[0]===0x50&&u[1]===0x4B){PDF_SKIPPED++;PDF_NOTES.push(f.name+'：Word／Office 檔無法併入 PDF');return 0}
     try{
       const t=sniff(u);
-      if(t==='pdf'){const src=await PDFDocument.load(u,{ignoreEncryption:true});const ps=await pdf.copyPages(src,src.getPageIndices());ps.forEach(p=>pdf.addPage(p));return ps.length}
+      if(t==='pdf'){const src=await PDFDocument.load(u);const ps=await pdf.copyPages(src,src.getPageIndices());ps.forEach(p=>pdf.addPage(p));return ps.length}
       const e=t==='jpg'?await pdf.embedJpg(u):t==='png'?await pdf.embedPng(u):await pdf.embedJpg(await toJpg(u));
       const land=e.width>e.height, S=land?[A4[1],A4[0]]:A4, m=28, s=Math.min((S[0]-2*m)/e.width,(S[1]-2*m)/e.height);
       const p=pdf.addPage(S);p.drawImage(e,{x:(S[0]-e.width*s)/2,y:(S[1]-e.height*s)/2,width:e.width*s,height:e.height*s});return 1;
@@ -668,7 +698,9 @@ async function offer(filename,data){
   catch(e){msg(e.code==='declined'?'已取消下載。':e.code==='host_unavailable'?'這個 App 無法存檔，請改用電腦瀏覽器開啟本頁。':'下載失敗：'+(e.message||e.code),'bad');return false}
 }
 async function busy(btn,fn){const t=btn.textContent;btn.disabled=true;btn.textContent='處理中…';try{await fn()}catch(e){msg(e.message||String(e),'bad')}finally{btn.disabled=false;btn.textContent=t}}
+function normNow(){normV(V);for(const k of['taxId','accNo','bankCode','swift','email','website','phone','contactPhone']){const i=$(`#f [name=${k}]`)||$(`[name=${k}]`);if(i&&typeof V[k]==='string'&&i.value!==V[k])i.value=V[k]}}
 $('#bPdf').onclick=e=>busy(e.currentTarget,async()=>{
+  normNow();
   if(markReq()){msg('請先填好必填欄位：'+reqMiss(V).filter(x=>!(V.waive||[]).includes(x)).join('、'),'bad');return}
   const m=effMiss(V);
   const out=await buildPdf(V,false);
@@ -682,7 +714,7 @@ $('#bPdf').onclick=e=>busy(e.currentTarget,async()=>{
    ========================================================= */
 if(!ADMIN){
   $('#bBlank').onclick=e=>busy(e.currentTarget,async()=>{const out=await buildPdf({brand:V.brand,kind:V.kind},true);await offer(brOf(V.brand).sh+'_供應商基本資料表_空白.pdf',new Blob([out],{type:'application/pdf'}))});
-  $('#bJson').onclick=e=>busy(e.currentTarget,async()=>{await offer(fname(V,'資料檔')+'.json',await packData(V))});
+  $('#bJson').onclick=e=>busy(e.currentTarget,async()=>{normNow();await offer(fname(V,'資料檔')+'.json',await packData(V))});
   $('#impFile').onchange=async e=>{
     const f=e.target.files[0];e.target.value='';if(!f)return;
     try{V=unpackData(await f.text());build();save();msg('已載入資料檔，可繼續修改。','ok')}catch(err){msg(err.message,'bad')}
@@ -696,7 +728,7 @@ if(!ADMIN){
    ========================================================= */
 
 /* ---------- 啟動 ---------- */
-try{const s=JSON.parse(localStorage.getItem(DKEY)||'null');if(s?.v){V={...blankV(),...s.v,files:s.v.files||{}};editId=ADMIN?(s.editId||null):null}}catch(e){}
+try{const s=JSON.parse(localStorage.getItem(DKEY)||'null');if(s?.v){V=cleanV({...blankV(),...s.v,files:s.v.files||{}});editId=ADMIN?(s.editId||null):null}}catch(e){}
 build();
 if(ADMIN)window.__show(location.hash==='#form'?'form':'list');
 else msg('標 * 為必填。填寫內容與附件只暫存在您這台裝置的瀏覽器，不會上傳到網路。');
