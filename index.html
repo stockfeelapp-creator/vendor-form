@@ -520,7 +520,7 @@ async function addUploads(k,fl){
 async function toJpg(u){const url=URL.createObjectURL(new Blob([u]));try{const im=new Image();im.src=url;await im.decode();const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0);return c.toDataURL('image/jpeg',.9)}finally{URL.revokeObjectURL(url)}}
 /* 資料檔＝欄位＋所有附件（base64），可完整還原 */
 async function packData(v){
-  const c={...v,files:{}};delete c.log;delete c.note;delete c.drive;delete c.waive;delete c.skip;delete c.approved;delete c.conv;
+  const c={...v,files:{}};delete c.log;delete c.note;delete c.drive;delete c.waive;delete c.skip;delete c.approved;delete c.conv;delete c.trashQ;
   c.stampMode=smode(v);
   for(const k of activeKeys(v)){const l=(v.files?.[k]||[]).filter(f=>f.file||f.id);if(!l.length)continue;c.files[k]=[];for(const f of l)c.files[k].push({name:f.name,type:f.type,size:f.size,data:b64(await bytesOf(f))})}
   return JSON.stringify({format:FORMAT,savedAt:new Date().toISOString(),v:c});
@@ -533,7 +533,7 @@ function unpackData(text){
   for(const k of['biz','bank','idcard','signed','stampInv','stampSeal']){if(!own.call(j.v.files||{},k))continue;const l=j.v.files[k];
     v.files[k]=(Array.isArray(l)?l:[]).filter(f=>f&&typeof f.data==='string'&&f.data).slice(0,k.startsWith('stamp')?1:20).map(f=>({name:String(f.name||'file').slice(0,150),type:String(f.type||'').slice(0,60),size:+f.size||0,file:new File([unb64(f.data)],String(f.name||'file').slice(0,150),{type:String(f.type||'').slice(0,60)})}))}
   // 內部欄位只能由總表產生，外來資料檔一律不採用
-  for(const k of['createdAt','updatedAt','log','source','approved','drive','waive','skip','conv','note'])delete v[k];
+  for(const k of['createdAt','updatedAt','log','source','approved','drive','waive','skip','conv','note','trashQ'])delete v[k];
   return normV(cleanV(v));
 }
 
@@ -593,7 +593,9 @@ function extraOf(v,list){
 }
 const WORD_MIME={doc:'application/msword',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'};
 async function gcall(tool,inp){try{return(await mcp.callTool('Google Drive',tool,inp)).payload}catch(e){throw new Error(ferr(e))}}
-function gfile(bytes,name,type){if(fileArgs)return{$file:{data:bytes,name,type}};if(bytes.length>700*1024)throw new Error('檔案超過 700 KB，這個檢視無法上傳，請改用電腦版 claude.ai');return b64(bytes)}
+// 檔案參照（$file）在實測中只接受 Office 類型；PDF、圖片一律改用內嵌 base64
+const OFFICE_T=/^application\/vnd\.openxmlformats-officedocument\./;
+function gfile(bytes,name,type){return fileArgs&&OFFICE_T.test(type||'')?{$file:{data:bytes,name,type}}:b64(bytes)}
 // Word → 交給 Google 雲端轉成 Google 文件 → 匯出 PDF → 暫存檔移到垃圾桶
 async function wordToPdf(f,src){
   const ole=src[0]===0xD0&&src[1]===0xCF,type=ole?WORD_MIME.doc:WORD_MIME.docx,base=String(f.name||'Word').replace(/\.docx?$/i,'');
